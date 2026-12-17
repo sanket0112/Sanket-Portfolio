@@ -1,23 +1,25 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FaEye, FaEyeSlash, FaCheck, FaTimes } from 'react-icons/fa';
-import api from '../services/api';
+import { useAuth } from '../hooks/useAuth';
 import toast from 'react-hot-toast';
+
+const EMAIL_REGEX = /^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,})+$/;
 
 // ── Password strength checker ──────────────────────────────────────────────────
 const getPasswordStrength = (password) => {
     const checks = {
-        length: password.length >= 8,
+        length: password.length >= 8 && !/\s/.test(password),
         uppercase: /[A-Z]/.test(password),
         lowercase: /[a-z]/.test(password),
         number: /\d/.test(password),
-        special: /[@$!%*?&^#]/.test(password)
+        special: /[^A-Za-z\d\s]/.test(password)
     };
     const passed = Object.values(checks).filter(Boolean).length;
-    let label = '';
-    let color = '';
-    let width = `${(passed / 5) * 100}%`;
+    let label;
+    let color;
+    const width = `${(passed / 5) * 100}%`;
     if (passed <= 1) { label = 'Very Weak'; color = '#ef4444'; }
     else if (passed === 2) { label = 'Weak'; color = '#f97316'; }
     else if (passed === 3) { label = 'Fair'; color = '#eab308'; }
@@ -33,6 +35,7 @@ const Signup = () => {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const navigate = useNavigate();
+    const { register } = useAuth();
 
     const strength = getPasswordStrength(formData.password);
 
@@ -41,22 +44,57 @@ const Signup = () => {
         if (error) setError('');
     };
 
+    const validateForm = () => {
+        const trimmedName = formData.name.trim();
+        const trimmedEmail = formData.email.trim();
+
+        if (!trimmedName || !trimmedEmail || !formData.password || !formData.confirmPassword) {
+            return 'All fields are required: Full Name, Email Address, Password, and Confirm Password.';
+        }
+        if (trimmedName.length < 2) {
+            return 'Full Name must be at least 2 characters long.';
+        }
+        if (trimmedName.length > 50) {
+            return 'Full Name cannot exceed 50 characters.';
+        }
+        if (!EMAIL_REGEX.test(trimmedEmail)) {
+            return 'Please enter a valid email address.';
+        }
+        if (/\s/.test(formData.password)) {
+            return 'Password cannot contain spaces.';
+        }
+        if (strength.score < 5) {
+            return 'Password must be at least 8 characters and include uppercase, lowercase, a number, and a special character.';
+        }
+        if (formData.password !== formData.confirmPassword) {
+            return 'Passwords do not match.';
+        }
+        return '';
+    };
+
     const handleSignup = async (e) => {
         e.preventDefault();
-        setError('');
+        if (loading) return;
 
-        if (formData.password !== formData.confirmPassword) {
-            setError('Passwords do not match.');
+        const validationError = validateForm();
+        if (validationError) {
+            setError(validationError);
             return;
         }
 
+        setError('');
         setLoading(true);
         try {
-            const res = await api.post('/users/register', formData);
-            toast.success(res.data.message || 'Registration successful! Please log in.');
+            const res = await register({
+                name: formData.name.trim(),
+                email: formData.email.trim(),
+                password: formData.password,
+                confirmPassword: formData.confirmPassword
+            });
+            toast.success(res.message || 'Registration successful! Please log in.');
             navigate('/login');
         } catch (err) {
-            const msg = err.response?.data?.message || 'Registration failed. Please try again.';
+            const msg = err.userMessage || err.response?.data?.message || 'Registration failed. Please try again.';
             setError(msg);
             toast.error(msg);
         } finally {
@@ -65,7 +103,7 @@ const Signup = () => {
     };
 
     const passwordChecks = [
-        { key: 'length',    label: 'At least 8 characters' },
+        { key: 'length',    label: '8+ chars (no spaces)' },
         { key: 'uppercase', label: 'One uppercase letter' },
         { key: 'lowercase', label: 'One lowercase letter' },
         { key: 'number',    label: 'One number' },
@@ -93,6 +131,7 @@ const Signup = () => {
                 <AnimatePresence>
                     {error && (
                         <motion.div
+                            role="alert"
                             className="auth-error-banner"
                             initial={{ opacity: 0, height: 0 }}
                             animate={{ opacity: 1, height: 'auto' }}
@@ -107,7 +146,7 @@ const Signup = () => {
                 <form onSubmit={handleSignup} noValidate>
                     {/* Name */}
                     <div className="auth-field">
-                        <label className="auth-label">Full Name</label>
+                        <label htmlFor="signup-name" className="auth-label">Full Name</label>
                         <input
                             id="signup-name"
                             type="text"
@@ -123,7 +162,7 @@ const Signup = () => {
 
                     {/* Email */}
                     <div className="auth-field">
-                        <label className="auth-label">Email Address</label>
+                        <label htmlFor="signup-email" className="auth-label">Email Address</label>
                         <input
                             id="signup-email"
                             type="email"
@@ -139,7 +178,7 @@ const Signup = () => {
 
                     {/* Password */}
                     <div className="auth-field">
-                        <label className="auth-label">Password</label>
+                        <label htmlFor="signup-password" className="auth-label">Password</label>
                         <div className="auth-input-wrapper">
                             <input
                                 id="signup-password"
@@ -193,7 +232,7 @@ const Signup = () => {
 
                     {/* Confirm Password */}
                     <div className="auth-field">
-                        <label className="auth-label">Confirm Password</label>
+                        <label htmlFor="signup-confirm-password" className="auth-label">Confirm Password</label>
                         <div className="auth-input-wrapper">
                             <input
                                 id="signup-confirm-password"
@@ -233,7 +272,7 @@ const Signup = () => {
 
                 <p className="auth-redirect-text">
                     Already have an account?{' '}
-                    <Link to="/login" className="auth-link">Log In</Link>
+                    <Link to="/login" className="auth-link">Login</Link>
                 </p>
             </div>
         </motion.div>

@@ -19,10 +19,10 @@ const loginLimiter = rateLimit({
     legacyHeaders: false
 });
 
-/** Registration limiter: 5 registrations per hour per IP */
+/** Registration limiter: 20 registration attempts per hour per IP */
 const registerLimiter = rateLimit({
     windowMs: 60 * 60 * 1000,
-    max: 5,
+    max: 20,
     message: { message: 'Too many registration attempts. Please try again after an hour.' },
     standardHeaders: true,
     legacyHeaders: false

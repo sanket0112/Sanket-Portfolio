@@ -1,13 +1,17 @@
 require('dotenv').config();
 
 // ── Environment Verification ──────────────────────────────────────────────────
-const requiredEnvVars = ['PORT', 'MONGO_URI', 'JWT_SECRET', 'EMAIL_USER', 'EMAIL_PASS'];
+const requiredEnvVars = ['MONGO_URI', 'JWT_SECRET'];
 const missingEnvVars = requiredEnvVars.filter(envVar => !process.env[envVar]);
 if (missingEnvVars.length > 0) {
     console.error('\x1b[31m%s\x1b[0m', 'CRITICAL CONFIGURATION ERROR: Missing required environment variables:');
     missingEnvVars.forEach(envVar => console.error('\x1b[31m%s\x1b[0m', ` - ${envVar}`));
     console.error('\x1b[33m%s\x1b[0m', 'Please check your server/.env configuration and restart.');
     process.exit(1);
+}
+
+if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+    console.warn('\x1b[33m%s\x1b[0m', 'WARNING: EMAIL_USER or EMAIL_PASS not set. Contact form email delivery will be unavailable.');
 }
 
 const express = require('express');
@@ -19,46 +23,60 @@ const rateLimit = require('express-rate-limit');
 const connectDB = require('./config/db');
 const { errorHandler } = require('./middleware/errorHandler');
 
-// ── Connect to Database (deferred until server startup) ──────────────────────────
-
 const app = express();
 
+// Trust first proxy (Render / Vercel / reverse proxies) so rate-limit & IP work accurately
+app.set('trust proxy', 1);
+
 // ── Security: HTTP Headers ─────────────────────────────────────────────────────
-app.use(helmet());
+app.use(helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' }
+}));
 
 // ── CORS Configuration ─────────────────────────────────────────────────────────
+const envFrontendOrigins = (process.env.FRONTEND_URL || '')
+    .split(',')
+    .map(origin => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
 const allowedOrigins = [
-    'http://localhost:5173',
-    'http://localhost:3000',
-    'http://127.0.0.1:5173',
+    'https://sanket-portfolio-fawn.vercel.app',
     'https://sanket-portfolio.vercel.app',
-    process.env.FRONTEND_URL
-].filter(Boolean);
+    ...envFrontendOrigins
+];
 
-app.use(cors({
+if (process.env.NODE_ENV !== 'production') {
+    allowedOrigins.push(
+        'http://localhost:5173',
+        'http://localhost:3000',
+        'http://127.0.0.1:5173',
+        'http://127.0.0.1:3000'
+    );
+}
+
+const vercelPreviewRegex = /^https:\/\/sanket-portfolio(?:-[a-z0-9-]+)?\.vercel\.app$/i;
+
+const corsOptions = {
     origin: (origin, callback) => {
-        // Allow requests with no origin (e.g. Postman, mobile apps)
+        // Allow requests with no origin (e.g. curl, Postman, server-to-server)
         if (!origin) return callback(null, true);
-        
-        // Allow configured origins
-        if (allowedOrigins.includes(origin)) {
+
+        const normalizedOrigin = origin.replace(/\/+$/, '');
+
+        if (allowedOrigins.includes(normalizedOrigin) || vercelPreviewRegex.test(normalizedOrigin)) {
             return callback(null, true);
         }
 
-        // Allow Vercel preview deployments dynamically
-        if (origin.endsWith('.vercel.app')) {
-            return callback(null, true);
-        }
-
-        // Allow all in development
-        if (process.env.NODE_ENV === 'development') {
-            return callback(null, true);
-        }
-
-        callback(new Error('Not allowed by CORS'));
+        return callback(new Error('Not allowed by CORS'));
     },
-    credentials: true
-}));
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    credentials: true,
+    optionsSuccessStatus: 204
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
 // ── Body Parsing ───────────────────────────────────────────────────────────────
 app.use(express.json({ limit: '10kb' }));      // Prevent huge payload attacks
@@ -77,6 +95,15 @@ const globalLimiter = rateLimit({
     legacyHeaders: false
 });
 app.use('/api', globalLimiter);
+
+// ── Health Check Routes ────────────────────────────────────────────────────────
+app.get('/', (req, res) => {
+    res.status(200).json({ status: 'ok', service: 'sanket-portfolio-api' });
+});
+
+app.get('/api/health', (req, res) => {
+    res.status(200).json({ status: 'ok', uptime: process.uptime() });
+});
 
 // ── Routes ─────────────────────────────────────────────────────────────────────
 app.use('/api/users',     require('./routes/userRoutes'));

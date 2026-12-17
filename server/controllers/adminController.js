@@ -8,18 +8,21 @@ const jwt = require('jsonwebtoken');
  * Uses bcrypt hashing via the Admin model pre-save hook.
  */
 const seedAdmin = async () => {
+    const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+    const adminPassword = process.env.ADMIN_PASSWORD;
+
     const adminCount = await Admin.countDocuments();
-    if (adminCount === 0 && process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
+    if (adminCount === 0 && adminEmail && adminPassword) {
         await Admin.create({
-            email: process.env.ADMIN_EMAIL,
-            password: process.env.ADMIN_PASSWORD // Hashed by Admin model pre-save hook
+            email: adminEmail,
+            password: adminPassword // Hashed by Admin model pre-save hook
         });
         console.log('Default Admin seeded with hashed password from .env');
-    } else if (adminCount > 0) {
+    } else if (adminCount > 0 && adminEmail) {
         // Fix any existing admin with an unhashed password (plain-text recovery)
-        const admin = await Admin.findOne({ email: process.env.ADMIN_EMAIL?.toLowerCase() });
-        if (admin && !admin.password.startsWith('$2')) {
-            admin.password = process.env.ADMIN_PASSWORD;
+        const admin = await Admin.findOne({ email: adminEmail });
+        if (admin && !admin.password.startsWith('$2') && adminPassword) {
+            admin.password = adminPassword;
             await admin.save(); // pre-save hook will hash it
             console.log('Fixed admin password — rehashed via pre-save hook');
         }
@@ -39,21 +42,26 @@ const loginAdmin = async (req, res, next) => {
 
         const { email, password } = req.body;
 
-        if (!email || !password) {
+        if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
             res.status(400);
             return next(new Error('Email and password are required'));
         }
 
-        const admin = await Admin.findOne({ email: email.toLowerCase() });
+        const normalizedEmail = email.trim().toLowerCase();
+        const admin = await Admin.findOne({ email: normalizedEmail });
 
         // Use bcrypt.compare via matchPassword method (no plain-text comparison)
         if (admin && (await admin.matchPassword(password))) {
             return res.status(200).json({
                 _id: admin._id,
+                name: 'Admin',
                 email: admin.email,
-                token: jwt.sign({ id: admin._id }, process.env.JWT_SECRET, {
+                role: 'admin',
+                isAdmin: true,
+                token: jwt.sign({ id: admin._id, role: 'admin' }, process.env.JWT_SECRET, {
                     expiresIn: process.env.JWT_EXPIRES_IN || '7d'
-                })
+                }),
+                message: 'Welcome back, Admin!'
             });
         } else {
             res.status(401);
@@ -62,6 +70,23 @@ const loginAdmin = async (req, res, next) => {
     } catch (error) {
         next(error);
     }
+};
+
+// ── Get Current Admin ──────────────────────────────────────────────────────────
+
+/**
+ * @desc    Validate admin token and return admin profile
+ * @route   GET /api/admin/me
+ * @access  Private (Admin)
+ */
+const getAdminMe = async (req, res) => {
+    return res.status(200).json({
+        _id: req.admin._id,
+        name: 'Admin',
+        email: req.admin.email,
+        role: 'admin',
+        isAdmin: true
+    });
 };
 
 // ── Get All Users ──────────────────────────────────────────────────────────────
@@ -74,7 +99,7 @@ const loginAdmin = async (req, res, next) => {
 const getUsers = async (req, res, next) => {
     try {
         const User = require('../models/User');
-        const users = await User.find({}).select('-password -otpHash -resetOtpHash');
+        const users = await User.find({}).select('-password').sort({ createdAt: -1 });
         return res.status(200).json(users);
     } catch (error) {
         next(error);
@@ -135,4 +160,4 @@ const deleteUser = async (req, res, next) => {
     }
 };
 
-module.exports = { loginAdmin, getUsers, toggleBlockUser, deleteUser };
+module.exports = { seedAdmin, loginAdmin, getAdminMe, getUsers, toggleBlockUser, deleteUser };

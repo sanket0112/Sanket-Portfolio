@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
+import { useAuth } from '../hooks/useAuth';
+import toast from 'react-hot-toast';
 
 const AdminDashboard = () => {
     const [stats, setStats] = useState(null);
@@ -8,55 +10,54 @@ const AdminDashboard = () => {
     const [users, setUsers] = useState([]);
     const [activeTab, setActiveTab] = useState('overview'); // 'overview', 'messages', 'users'
     const navigate = useNavigate();
+    const { isAdmin, logout } = useAuth();
 
     useEffect(() => {
-        const token = localStorage.getItem('adminToken');
-        if (!token) {
-            navigate('/admin');
+        if (!isAdmin) {
+            navigate('/admin', { replace: true });
             return;
         }
 
-        const config = { headers: { Authorization: `Bearer ${token}` } };
-
         const fetchData = async () => {
             try {
-                const statRes = await api.get('/analytics', config);
+                const [statRes, msgRes, userRes] = await Promise.all([
+                    api.get('/analytics'),
+                    api.get('/messages'),
+                    api.get('/admin/users')
+                ]);
                 setStats(statRes.data);
-
-                const msgRes = await api.get('/messages', config);
                 setMessages(msgRes.data);
-                
-                const userRes = await api.get('/admin/users', config);
                 setUsers(userRes.data);
             } catch (err) {
-                console.error(err);
-                if (err.response?.status === 401) {
-                    localStorage.removeItem('adminToken');
-                    navigate('/admin');
+                if (err.response?.status === 401 || err.response?.status === 403) {
+                    logout();
+                    navigate('/admin', { replace: true });
+                } else {
+                    toast.error(err.userMessage || 'Failed to load dashboard data.');
                 }
             }
         };
 
         fetchData();
-    }, [navigate]);
+    }, [isAdmin, logout, navigate]);
 
     const deleteMessage = async (id) => {
-        const token = localStorage.getItem('adminToken');
         try {
-            await api.delete(`/messages/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+            await api.delete(`/messages/${id}`);
             setMessages(messages.filter(msg => msg._id !== id));
+            toast.success('Message deleted.');
         } catch (err) {
-            console.error(err);
+            toast.error(err.userMessage || 'Failed to delete message.');
         }
     };
-    
+
     const toggleBlockStatus = async (id) => {
-        const token = localStorage.getItem('adminToken');
         try {
-            await api.put(`/admin/users/${id}/block`, {}, { headers: { Authorization: `Bearer ${token}` } });
-            setUsers(users.map(u => u._id === id ? { ...u, isBlocked: !u.isBlocked } : u));
+            const res = await api.put(`/admin/users/${id}/block`, {});
+            setUsers(users.map(u => u._id === id ? { ...u, isBlocked: res.data.isBlocked } : u));
+            toast.success(res.data.message || 'User status updated.');
         } catch (err) {
-            console.error(err);
+            toast.error(err.userMessage || 'Failed to update user status.');
         }
     };
 
@@ -64,19 +65,18 @@ const AdminDashboard = () => {
         if (!window.confirm(`Are you sure you want to permanently delete user "${userName}"?`)) {
             return;
         }
-        const token = localStorage.getItem('adminToken');
         try {
-            await api.delete(`/admin/users/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+            await api.delete(`/admin/users/${id}`);
             setUsers(users.filter(u => u._id !== id));
+            toast.success('User removed.');
         } catch (err) {
-            console.error(err);
+            toast.error(err.userMessage || 'Failed to delete user.');
         }
     };
 
     const handleLogout = () => {
-        localStorage.removeItem('adminToken');
-        window.dispatchEvent(new Event('authChange'));
-        navigate('/');
+        logout();
+        navigate('/login', { replace: true });
     };
 
     return (

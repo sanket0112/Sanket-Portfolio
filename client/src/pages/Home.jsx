@@ -1,4 +1,3 @@
-import React from 'react';
 import { motion } from 'framer-motion';
 import { socialLinksArray } from '../data/socialLinks';
 import SocialCard from '../components/SocialCard';
@@ -6,8 +5,11 @@ import SkillsSection from '../components/SkillsSection';
 import ExperienceSection from '../components/ExperienceSection';
 import EducationSection from '../components/EducationSection';
 import { Link } from 'react-router-dom';
+import { API_BASE_URL } from '../services/api';
+import { useAuth } from '../hooks/useAuth';
 
 const Home = () => {
+    const { isAdmin } = useAuth();
     return (
         <motion.div 
             initial={{ opacity: 0 }} 
@@ -44,10 +46,10 @@ const Home = () => {
                         A passionate AI/ML Engineer focused on Machine Learning, Data Science, Computer Vision, and Full Stack Development. Currently pursuing a Diploma in Information Technology while building real-world intelligent systems, know as ZeroKai.                    </motion.p>
                     
                     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.6 }} style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap' }}>
-                        <a href={`${import.meta.env.VITE_API_BASE_URL || '/api'}/resume/download`} className="btn btn-primary">
+                        <a href={`${API_BASE_URL}/resume/download`} className="btn btn-primary">
                             Download Resume
                         </a>
-                        {localStorage.getItem('adminToken') ? (
+                        {isAdmin ? (
                             <Link to="/admin/dashboard" className="btn btn-secondary" style={{ border: '1px solid var(--accent-purple)', color: 'var(--accent-purple)' }}>
                                 Go to Dashboard
                             </Link>

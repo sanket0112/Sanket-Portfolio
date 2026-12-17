@@ -49,7 +49,7 @@ const EducationSection = () => {
                             style={{ display: 'block', textDecoration: 'none' }}
                         >
                             <h3 style={{ color: 'var(--accent-blue)' }}>CCC Certificate</h3>
-                            <p style={{ color: 'var(--text-secondary)', marginTop: '0.5rem' }}>Issued by: NIELIT</p>
+                            <p style={{ color: 'var(--text-secondary)', marginTop: '0.5rem' }}>Issued by: ISO</p>
                             <span style={{ fontSize: '0.85rem', color: 'var(--accent-cyan)', marginTop: '0.5rem', display: 'inline-block' }}>View Certificate ↗</span>
                         </motion.a>
                     </div>

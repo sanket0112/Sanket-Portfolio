@@ -23,7 +23,12 @@ const userSchema = new mongoose.Schema(
             minlength: [8, 'Password must be at least 8 characters']
         },
 
-        // ── Admin Controls ──────────────────────────────────────────────────
+        // ── Role & Admin Controls ───────────────────────────────────────────
+        role: {
+            type: String,
+            enum: ['user'],
+            default: 'user'
+        },
         isBlocked: {
             type: Boolean,
             default: false

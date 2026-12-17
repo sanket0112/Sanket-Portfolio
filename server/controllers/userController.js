@@ -1,35 +1,40 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const Admin = require('../models/Admin');
+const { seedAdmin } = require('./adminController');
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
+const EMAIL_REGEX = /^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,})+$/;
+const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d\s])\S{8,}$/;
+
 /**
- * Generate a signed JWT for a given user ID.
- * @param {string} id - MongoDB user _id
+ * Generate a signed JWT for a given account ID and role.
+ * @param {string} id - MongoDB _id
+ * @param {'user'|'admin'} role
  * @returns {string} signed JWT
  */
-const generateToken = (id) => {
-    return jwt.sign({ id }, process.env.JWT_SECRET, {
+const generateToken = (id, role = 'user') => {
+    return jwt.sign({ id, role }, process.env.JWT_SECRET, {
         expiresIn: process.env.JWT_EXPIRES_IN || '7d'
     });
 };
 
 /**
  * Evaluate password strength.
- * Requires: 8+ chars, uppercase, lowercase, digit, special char.
+ * Requires: 8+ non-whitespace chars, uppercase, lowercase, digit, special char.
  * @param {string} password
  * @returns {boolean}
  */
 const isStrongPassword = (password) => {
-    const strongRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&^#])[A-Za-z\d@$!%*?&^#]{8,}$/;
-    return strongRegex.test(password);
+    return typeof password === 'string' && STRONG_PASSWORD_REGEX.test(password);
 };
 
 // ── Register ───────────────────────────────────────────────────────────────────
 
 /**
- * @desc    Register a new user and send email OTP
+ * @desc    Register a new user
  * @route   POST /api/users/register
  * @access  Public
  */
@@ -37,21 +42,36 @@ const registerUser = async (req, res, next) => {
     try {
         const { name, email, password, confirmPassword } = req.body;
 
-        // ── Field presence validation ──
-        if (!name || !email || !password || !confirmPassword) {
+        // ── Field presence & type validation ──
+        if (
+            typeof name !== 'string' ||
+            typeof email !== 'string' ||
+            typeof password !== 'string' ||
+            typeof confirmPassword !== 'string' ||
+            !name.trim() ||
+            !email.trim() ||
+            !password ||
+            !confirmPassword
+        ) {
             res.status(400);
             return next(new Error('All fields are required: name, email, password, confirmPassword'));
         }
 
+        const normalizedName = name.trim();
+        const normalizedEmail = email.trim().toLowerCase();
+
         // ── Name validation ──
-        if (name.trim().length < 2) {
+        if (normalizedName.length < 2) {
             res.status(400);
             return next(new Error('Name must be at least 2 characters long'));
         }
+        if (normalizedName.length > 50) {
+            res.status(400);
+            return next(new Error('Name cannot exceed 50 characters'));
+        }
 
         // ── Email format validation ──
-        const emailRegex = /^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,})+$/;
-        if (!emailRegex.test(email)) {
+        if (!EMAIL_REGEX.test(normalizedEmail)) {
             res.status(400);
             return next(new Error('Please enter a valid email address'));
         }
@@ -66,12 +86,19 @@ const registerUser = async (req, res, next) => {
         if (!isStrongPassword(password)) {
             res.status(400);
             return next(new Error(
-                'Password must be at least 8 characters and include uppercase, lowercase, a number, and a special character (@$!%*?&^#)'
+                'Password must be at least 8 characters (no spaces) and include uppercase, lowercase, a number, and a special character'
             ));
         }
 
+        // ── Prevent registering with reserved admin email ──
+        const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+        if (adminEmail && normalizedEmail === adminEmail) {
+            res.status(409);
+            return next(new Error('An account with this email already exists. Please log in.'));
+        }
+
         // ── Duplicate email check ──
-        const userExists = await User.findOne({ email: email.toLowerCase() });
+        const userExists = await User.findOne({ email: normalizedEmail });
         if (userExists) {
             res.status(409);
             return next(new Error('An account with this email already exists. Please log in.'));
@@ -81,16 +108,24 @@ const registerUser = async (req, res, next) => {
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(password, salt);
 
-        // ── Create user ──
+        // ── Create user (explicitly enforce role: 'user', never from req.body) ──
         const user = await User.create({
-            name: name.trim(),
-            email: email.toLowerCase(),
-            password: hashedPassword
+            name: normalizedName,
+            email: normalizedEmail,
+            password: hashedPassword,
+            role: 'user',
+            isBlocked: false
         });
 
         return res.status(201).json({
             message: 'Registration successful! You can now log in.',
-            email: user.email
+            email: user.email,
+            user: {
+                _id: user._id,
+                name: user.name,
+                email: user.email,
+                role: user.role
+            }
         });
     } catch (error) {
         next(error);
@@ -100,7 +135,7 @@ const registerUser = async (req, res, next) => {
 // ── Login ──────────────────────────────────────────────────────────────────────
 
 /**
- * @desc    Authenticate user and return JWT
+ * @desc    Authenticate user (or seeded admin) and return JWT
  * @route   POST /api/users/login
  * @access  Public
  */
@@ -108,30 +143,43 @@ const loginUser = async (req, res, next) => {
     try {
         const { email, password } = req.body;
 
-        if (!email || !password) {
+        if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
             res.status(400);
             return next(new Error('Email and password are required'));
         }
 
+        const normalizedEmail = email.trim().toLowerCase();
+
+        if (!EMAIL_REGEX.test(normalizedEmail)) {
+            res.status(400);
+            return next(new Error('Please enter a valid email address'));
+        }
+
         // ── Check if admin is attempting login via user route ──
-        if (email.toLowerCase() === process.env.ADMIN_EMAIL?.toLowerCase()) {
-            const Admin = require('../models/Admin');
-            const admin = await Admin.findOne({ email: email.toLowerCase() });
-            if (admin && (await admin.matchPassword(password))) {
-                return res.json({
+        const configuredAdminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+        if (configuredAdminEmail && normalizedEmail === configuredAdminEmail) {
+            await seedAdmin();
+            const admin = await Admin.findOne({ email: normalizedEmail });
+            if (admin) {
+                const isAdminMatch = await admin.matchPassword(password);
+                if (!isAdminMatch) {
+                    res.status(401);
+                    return next(new Error('Invalid email or password.'));
+                }
+                return res.status(200).json({
                     _id: admin._id,
                     name: 'Admin',
                     email: admin.email,
+                    role: 'admin',
                     isAdmin: true,
-                    token: jwt.sign({ id: admin._id }, process.env.JWT_SECRET, {
-                        expiresIn: process.env.JWT_EXPIRES_IN || '7d'
-                    })
+                    token: generateToken(admin._id, 'admin'),
+                    message: 'Welcome back, Admin!'
                 });
             }
         }
 
         // ── Find user by email ──
-        const user = await User.findOne({ email: email.toLowerCase() });
+        const user = await User.findOne({ email: normalizedEmail });
 
         // ── User does not exist ──
         if (!user) {
@@ -157,8 +205,9 @@ const loginUser = async (req, res, next) => {
             _id: user._id,
             name: user.name,
             email: user.email,
+            role: user.role || 'user',
             isAdmin: false,
-            token: generateToken(user._id),
+            token: generateToken(user._id, 'user'),
             message: 'Welcome back!'
         });
     } catch (error) {
@@ -173,17 +222,15 @@ const loginUser = async (req, res, next) => {
  * @route   GET /api/users/me
  * @access  Private
  */
-const getMe = async (req, res, next) => {
-    try {
-        const user = await User.findById(req.user._id).select('-password');
-        if (!user) {
-            res.status(404);
-            return next(new Error('User not found'));
-        }
-        return res.status(200).json(user);
-    } catch (error) {
-        next(error);
-    }
+const getMe = async (req, res) => {
+    return res.status(200).json({
+        _id: req.user._id,
+        name: req.user.name,
+        email: req.user.email,
+        role: req.user.role || 'user',
+        isBlocked: req.user.isBlocked,
+        isAdmin: false
+    });
 };
 
 module.exports = {

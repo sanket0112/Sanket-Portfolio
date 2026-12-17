@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useState } from 'react';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FaEye, FaEyeSlash, FaTimes } from 'react-icons/fa';
-import api from '../services/api';
+import { useAuth } from '../hooks/useAuth';
 import toast from 'react-hot-toast';
+
+const EMAIL_REGEX = /^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,})+$/;
 
 const Login = () => {
     const [formData, setFormData] = useState({ email: '', password: '' });
@@ -11,32 +13,53 @@ const Login = () => {
     const [loading, setLoading] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
     const navigate = useNavigate();
+    const location = useLocation();
+    const { login } = useAuth();
 
     const handleChange = (e) => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
         if (error) setError('');
     };
 
+    const validateForm = () => {
+        const trimmedEmail = formData.email.trim();
+        if (!trimmedEmail || !formData.password) {
+            return 'Please enter both your email address and password.';
+        }
+        if (!EMAIL_REGEX.test(trimmedEmail)) {
+            return 'Please enter a valid email address.';
+        }
+        return '';
+    };
+
     const handleLogin = async (e) => {
         e.preventDefault();
+        if (loading) return;
+
+        const validationError = validateForm();
+        if (validationError) {
+            setError(validationError);
+            return;
+        }
+
         setError('');
         setLoading(true);
         try {
-            const res = await api.post('/users/login', formData);
-            
-            if (res.data.isAdmin) {
-                localStorage.setItem('adminToken', res.data.token);
-                toast.success('Welcome back, Admin!');
-                navigate('/admin/dashboard');
+            const res = await login({
+                email: formData.email.trim(),
+                password: formData.password
+            });
+
+            if (res.isAdmin || res.role === 'admin') {
+                toast.success(res.message || 'Welcome back, Admin!');
+                navigate('/admin/dashboard', { replace: true });
             } else {
-                localStorage.setItem('userToken', res.data.token);
-                localStorage.setItem('userName', res.data.name);
-                window.dispatchEvent(new Event('authChange'));
-                toast.success(res.data.message || 'Welcome back!');
-                navigate('/');
+                toast.success(res.message || 'Welcome back!');
+                const redirectTo = location.state?.from?.pathname || '/';
+                navigate(redirectTo, { replace: true });
             }
         } catch (err) {
-            const msg = err.response?.data?.message || 'Login failed. Please try again.';
+            const msg = err.userMessage || err.response?.data?.message || 'Login failed. Please try again.';
             setError(msg);
             toast.error(msg);
         } finally {
@@ -65,6 +88,7 @@ const Login = () => {
                 <AnimatePresence>
                     {error && (
                         <motion.div
+                            role="alert"
                             className="auth-error-banner"
                             initial={{ opacity: 0, height: 0 }}
                             animate={{ opacity: 1, height: 'auto' }}
@@ -75,10 +99,10 @@ const Login = () => {
                         </motion.div>
                     )}
                 </AnimatePresence>
-                
+
                 <form onSubmit={handleLogin} noValidate>
                     <div className="auth-field">
-                        <label className="auth-label">Email Address</label>
+                        <label htmlFor="login-email" className="auth-label">Email Address</label>
                         <input
                             id="login-email"
                             type="email"
@@ -93,11 +117,11 @@ const Login = () => {
                         />
                     </div>
                     <div className="auth-field">
-                        <label className="auth-label">Password</label>
+                        <label htmlFor="login-password" className="auth-label">Password</label>
                         <div className="auth-input-wrapper">
                             <input
                                 id="login-password"
-                                type={showPassword ? "text" : "password"}
+                                type={showPassword ? 'text' : 'password'}
                                 name="password"
                                 className="auth-input"
                                 placeholder="Enter your password"
